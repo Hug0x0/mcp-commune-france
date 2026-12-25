@@ -10,6 +10,14 @@ Includes commune resolution, department commune lists, commune profiles, BAN add
 
 ## Install
 
+Requires Node.js 20+.
+
+```bash
+claude mcp add commune-france -- npx -y mcp-commune-france
+```
+
+From source:
+
 ```bash
 npm install
 npm run build
@@ -24,7 +32,7 @@ npm run dev
   "mcpServers": {
     "commune-france": {
       "command": "npx",
-      "args": ["mcp-commune-france"]
+      "args": ["-y", "mcp-commune-france"]
     }
   }
 }

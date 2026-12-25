@@ -3,6 +3,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { readFileSync } from 'node:fs';
+
+/** Version from package.json, which npm always ships next to dist/. */
+const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const REQUEST_TIMEOUT_MS = 45_000;
 
 const CONFIG = {
   "name": "mcp-commune-france",
@@ -66,22 +71,30 @@ function textFromHtml(html: string): string {
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: {
       Accept: 'application/json,*/*',
-      'User-Agent': `${CONFIG.name}/0.1 (+https://github.com/Hug0x0/${CONFIG.name})`,
+      'User-Agent': `${CONFIG.name}/${VERSION} (+https://github.com/Hug0x0/${CONFIG.name})`,
     },
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} while fetching ${url}`);
   }
-  return response.json() as Promise<T>;
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    // Some providers answer 200 with an HTML page during maintenance.
+    throw new Error(`${new URL(url).hostname} did not return JSON; the service may be under maintenance. Try again later.`);
+  }
 }
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: {
       Accept: 'text/html,text/plain,application/xml,*/*',
-      'User-Agent': `${CONFIG.name}/0.1 (+https://github.com/Hug0x0/${CONFIG.name})`,
+      'User-Agent': `${CONFIG.name}/${VERSION} (+https://github.com/Hug0x0/${CONFIG.name})`,
     },
   });
   if (!response.ok) {
@@ -127,7 +140,7 @@ async function odsRecords(portalUrl: string, dataset: string, params: Record<str
   return fetchJson<Record<string, unknown>>(url.toString());
 }
 
-const server = new McpServer({ name: CONFIG.name, version: '0.1.0' });
+const server = new McpServer({ name: CONFIG.name, version: VERSION });
 
 server.tool(
   `${CONFIG.prefix}_get_sources`,
