@@ -5,7 +5,7 @@
   "mcpServers": {
     "commune-france": {
       "command": "npx",
-      "args": ["mcp-commune-france"]
+      "args": ["-y", "mcp-commune-france"]
     }
   }
 }

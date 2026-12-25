@@ -1,6 +1,7 @@
 {
   "name": "mcp-commune-france",
   "version": "0.1.0",
+  "mcpName": "io.github.Hug0x0/mcp-commune-france",
   "description": "MCP server for French commune intelligence: geo.api.gouv.fr, postal codes, departments, regions, and dataset discovery.",
   "type": "module",
   "bin": {
@@ -24,7 +25,6 @@
     "open-data",
     "france",
     "commune",
-    "france",
     "geo-api",
     "insee",
     "postal-code"
