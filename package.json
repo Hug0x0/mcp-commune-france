@@ -1,8 +1,8 @@
 {
   "name": "mcp-commune-france",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.Hug0x0/mcp-commune-france",
-  "description": "MCP server for French commune intelligence: geo.api.gouv.fr, postal codes, departments, regions, and dataset discovery.",
+  "description": "MCP server for living in French communes: housing, taxes, income, schools, health, crime, transport and risks.",
   "type": "module",
   "bin": {
     "mcp-commune-france": "./dist/index.js"
