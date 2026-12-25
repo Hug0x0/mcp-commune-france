@@ -2,17 +2,17 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Hug0x0/mcp-commune-france",
   "title": "French Communes",
-  "description": "French communes: profiles, postal codes, departments and address geocoding.",
+  "description": "Compare French communes: home prices, rents, taxes, schools, doctors, crime, stations and risks.",
   "repository": {
     "url": "https://github.com/Hug0x0/mcp-commune-france",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mcp-commune-france",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "transport": {
         "type": "stdio"
       }

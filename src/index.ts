@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
+import { homeCost, livingProfile, resolveCommune, SECTION_NAMES, SOURCES } from './living.js';
 
 /** Version from package.json, which npm always ships next to dist/. */
 const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -12,7 +13,7 @@ const REQUEST_TIMEOUT_MS = 45_000;
 const CONFIG = {
   "name": "mcp-commune-france",
   "prefix": "commune_france",
-  "description": "MCP server for French commune intelligence: geo.api.gouv.fr, postal codes, departments, regions, and dataset discovery.",
+  "description": "MCP server for living in French communes: housing prices, rents, taxes, income, schools, health, crime, transport, risks, plus commune and address lookup.",
   "sources": [
     {
       "title": "geo.api.gouv.fr",
@@ -29,7 +30,16 @@ const CONFIG = {
     {
       "title": "INSEE official statistics",
       "url": "https://www.insee.fr/"
-    }
+    },
+    { "title": "Property sales statistics (DVF)", "url": SOURCES.sales },
+    { "title": "Rent map (ANIL)", "url": SOURCES.rents },
+    { "title": "Local taxes (OFGL)", "url": SOURCES.taxes },
+    { "title": "INSEE income", "url": SOURCES.income },
+    { "title": "INSEE facilities", "url": SOURCES.facilities },
+    { "title": "National education directory", "url": SOURCES.schools },
+    { "title": "Recorded crime (SSMSI)", "url": SOURCES.safety },
+    { "title": "SNCF stations", "url": SOURCES.stations },
+    { "title": "Géorisques", "url": SOURCES.risks }
   ]
 } as const;
 
@@ -69,9 +79,9 @@ function textFromHtml(html: string): string {
     .trim();
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       Accept: 'application/json,*/*',
       'User-Agent': `${CONFIG.name}/${VERSION} (+https://github.com/Hug0x0/${CONFIG.name})`,
@@ -179,13 +189,26 @@ server.tool('commune_france_find_commune', 'Resolve French communes by name, INS
   limit: z.number().int().min(1).max(20).default(10),
 }, async ({ query, limit }) => {
   try {
-    const isCode = /^\d{5}$/.test(query);
-    const url = new URL(isCode ? `https://geo.api.gouv.fr/communes/${query}` : 'https://geo.api.gouv.fr/communes');
-    if (!isCode) { url.searchParams.set(/^\d{5}$/.test(query) ? 'codePostal' : 'nom', query); url.searchParams.set('boost', 'population'); url.searchParams.set('limit', String(limit)); }
+    const url = new URL('https://geo.api.gouv.fr/communes');
     url.searchParams.set('fields', 'nom,code,codesPostaux,departement,region,population,centre');
     url.searchParams.set('format', 'json');
-    const data = await fetchJson<Record<string, unknown> | Array<Record<string, unknown>>>(url.toString());
-    return jsonResult({ query, communes: Array.isArray(data) ? data : [data] });
+    let data: Array<Record<string, unknown>>;
+    if (/^(\d{5}|2[abAB]\d{3})$/.test(query)) {
+      // Five digits can be an INSEE code, a postal code, or both.
+      const search = (key: string) => {
+        const byKey = new URL(url);
+        byKey.searchParams.set(key, query.toUpperCase());
+        return fetchJson<Array<Record<string, unknown>>>(byKey.toString());
+      };
+      const found = (await Promise.all([search('code'), search('codePostal')])).flat();
+      data = [...new Map(found.map((commune) => [commune.code, commune])).values()].slice(0, limit);
+    } else {
+      url.searchParams.set('nom', query);
+      url.searchParams.set('boost', 'population');
+      url.searchParams.set('limit', String(limit));
+      data = await fetchJson<Array<Record<string, unknown>>>(url.toString());
+    }
+    return jsonResult({ query, communes: data });
   } catch (error) { return errorResult(error instanceof Error ? error.message : 'Failed to resolve commune'); }
 });
 
@@ -271,6 +294,52 @@ server.tool('commune_france_address_profile', 'Resolve an address to its most li
     return errorResult(error instanceof Error ? error.message : 'Failed to build address profile');
   }
 });
+
+server.tool('commune_france_living_profile', 'What it is like to live in one French commune: sale prices, rents, local taxes, income, facilities (doctors, nurseries, shops), schools, recorded crime, train stations and natural risks, each with its year, source and a national or department benchmark when available.', {
+  commune: z.string().describe('Commune name, INSEE code or postal code, e.g. "Annecy", "74010". Paris, Lyon and Marseille arrondissements also work, e.g. "75111".'),
+  sections: z.array(z.enum(SECTION_NAMES)).min(1).optional().describe('Limit the answer to these sections. Default: all.'),
+}, async ({ commune, sections }) => {
+  try {
+    const found = await resolveCommune(commune, fetchJson);
+    return jsonResult(await livingProfile(found, sections ?? SECTION_NAMES, fetchJson));
+  } catch (error) { return errorResult(error instanceof Error ? error.message : 'Failed to build living profile'); }
+});
+
+server.tool('commune_france_compare_communes', 'Compare 2 to 4 French communes before moving: prices, rents, taxes, income, facilities, crime and stations side by side, with the estimated cost of a home of a given size and whether it fits a budget.', {
+  communes: z.array(z.string()).min(2).max(4).describe('Commune names, INSEE codes or postal codes.'),
+  home_type: z.enum(['apartment', 'house']).default('apartment'),
+  surface_m2: z.number().min(9).max(500).optional().describe('Home size, used to estimate rent and price.'),
+  max_monthly_rent: z.number().positive().optional().describe('Rent budget in euros per month, charges included.'),
+  max_purchase_price: z.number().positive().optional().describe('Purchase budget in euros.'),
+}, async ({ communes, ...needs }) => {
+  try {
+    if (needs.surface_m2 === undefined && (needs.max_monthly_rent !== undefined || needs.max_purchase_price !== undefined)) {
+      return errorResult('Give surface_m2 to check a budget.');
+    }
+    const found = await Promise.all(communes.map((name) => resolveCommune(name, fetchJson)));
+    const profiles = await Promise.all(found.map((commune) =>
+      livingProfile(commune, ['sales', 'rents', 'taxes', 'income', 'facilities', 'safety', 'stations'], fetchJson)));
+    return jsonResult({
+      communes: profiles.map((profile) => ({ estimated_home_cost: homeCost(profile, needs), ...profile })),
+      note: 'Estimates use typical prices per square metre: a real home can cost much more or less. Use commune_france_living_profile for schools and risks.',
+    });
+  } catch (error) { return errorResult(error instanceof Error ? error.message : 'Failed to compare communes'); }
+});
+
+server.prompt('move-to-commune', 'Decide whether a French commune suits a household.', {
+  commune: z.string().describe('Commune name or INSEE code.'),
+  household: z.string().optional().describe('Household and needs, e.g. "couple, 2 children, 1500 EUR rent, no car".'),
+}, ({ commune, household }) => ({
+  messages: [{
+    role: 'user' as const,
+    content: {
+      type: 'text' as const,
+      text: `Help me decide whether to move to ${commune}.${household ? ` My situation: ${household}.` : ' Ask me about my household and budget first.'}
+Call commune_france_living_profile, then compare with one or two nearby alternatives using commune_france_compare_communes.
+Give the budget first, then schools, health, transport, safety and risks. State the year of each figure, say what is missing, and end with what to check on site.`,
+    },
+  }],
+}));
 
 
 async function main(): Promise<void> {
